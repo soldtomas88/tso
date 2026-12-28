@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kalkulačka 3D tisku</title>
+<style>
+:root{color-scheme:light;--bg:#eef1ee;--card:#fff;--ink:#17231b;--mut:#5d6b61;--line:#cdd6ce;--green:#006400;--onG:#fff;--mat:#2e8b3d;--el:#d9a20b;--wear:#3b73b9;--work:#8a5bb5;--mar:#d5603a}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111813;--card:#1a241d;--ink:#e8efe9;--mut:#9dada1;--line:#334238;--green:#5cc96a;--onG:#08200d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:16px}
+main{max-width:600px;margin:auto;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+h1{margin:0;font-size:1.7rem}
+h2{font-size:1.05rem;margin:0 0 4px}
+section,aside,details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.left{display:grid;gap:12px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{display:flex;flex-direction:column;justify-content:flex-end;gap:4px;margin-top:10px;font-size:.9rem;color:var(--mut)}
+input,select{width:100%;min-width:0;padding:10px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px}
+:focus-visible{outline:3px solid var(--el);outline-offset:1px}
+summary{cursor:pointer;font-weight:bold}
+aside{border-top:6px solid var(--green)}
+#total{font-size:2.6rem;font-weight:800;font-variant-numeric:tabular-nums}
+#per,#exact{color:var(--mut)}
+#bar{display:flex;height:14px;margin:14px 0;border-radius:4px;overflow:hidden;background:var(--line)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td{padding:4px 0;border-bottom:1px solid var(--line)}
+td+td{text-align:right}
+i{display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:2px}
+button{width:100%;margin-top:14px;padding:12px;border:0;border-radius:6px;background:var(--green);color:var(--onG);font:bold 1rem system-ui,sans-serif;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>Kalkulačka 3D tisku</h1>
+<div class="left">
+<section>
+<h2>Tisk</h2>
+<label>Název (nepovinné)<input id="nazev" placeholder="např. držák na sluchátka"></label>
+<div class="row">
+<label>Materiál<select id="material"></select></label>
+<label>Cena (Kč/kg)<input type="number" id="cena" min="0"></label>
+</div>
+<div class="row">
+<label>Gramy na 1 kus (ze sliceru, i s podporami)<input type="number" id="gramy" min="0" value="123"></label>
+<label>Počet kusů<input type="number" id="kusy" min="1" step="1" value="1"></label>
+</div>
+<div class="row">
+<label>Tisk 1 kusu: hodiny (třeba 3 nebo 3,5)<input type="text" inputmode="decimal" id="hod" value="3"></label>
+<label>a minuty<input type="number" id="min" min="0" value="34"></label>
+</div>
+<label>Modelování (Kč)<input type="number" id="model" min="0" value="0"></label>
+</section>
+<details>
+<summary>Nastavení tiskárny a ceny</summary>
+<div class="row">
+<label>Příkon tiskárny (W)<input type="number" id="prikon" min="0" value="175"></label>
+<label>Cena za kWh (Kč)<input type="number" id="kwh" min="0" step="0.01" value="8"></label>
+</div>
+<div class="row">
+<label>Opotřebení tiskárny (Kč/h)<input type="number" id="opot" min="0" step="0.1" value="9"></label>
+</div>
+<div class="row">
+<label>Marže (%)<input type="number" id="marze" min="0" value="30"></label>
+</div>
+</details>
+</div>
+<aside>
+<div>Cena tisku</div>
+<div id="total" aria-live="polite"></div>
+<div id="per"></div>
+<div id="exact"></div>
+<div id="bar"></div>
+<table id="rozpis"></table>
+<button id="kopie">Zkopírovat cenu</button>
+<textarea id="text" rows="4" readonly hidden style="width:100%;margin-top:8px;font:inherit"></textarea>
+<div style="margin-top:12px;font-size:.9rem;color:var(--mut)">Spočítaných kalkulací na tomto zařízení: <b id="pocet">0</b></div>
+</aside>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const ceny = {"PLA":285,"PET-G":285,"ABS":650,"ASA":700,"TPU":950,"PC":1000,"PA (Nylon)":1500,"Ostatní":1600};
+// uložené hodnoty (funguje po otevření souboru v prohlížeči)
+let ulozene = {};
+try { ulozene = JSON.parse(localStorage.getItem("kalk3d")) || {}; } catch (e) {}
+Object.assign(ceny, ulozene.ceny);
+const nastaveni = ["prikon","kwh","opot","marze"];
+nastaveni.forEach(id => { if (ulozene[id] !== undefined) $(id).value = ulozene[id]; });
+for (const m in ceny) $("material").add(new Option(m, m));
+$("cena").value = ceny[$("material").value];
+
+const num = id => Math.max(0, parseFloat($(id).value.replace(",", ".")) || 0);
+const kc = x => x.toLocaleString("cs-CZ", {minimumFractionDigits:2, maximumFractionDigits:2}) + " Kč";
+let nabidka = "";
+
+function spocitej() {
+    const ks = Math.max(1, Math.round(num("kusy")));
+    const h = num("hod") + num("min") / 60;
+    const polozky = [
+        ["Materiál", num("gramy") / 1000 * num("cena") * ks, "mat"],
+        ["Elektřina", num("prikon") / 1000 * h * num("kwh") * ks, "el"],
+        ["Opotřebení", h * num("opot") * ks, "wear"],
+        ["Modelování", num("model"), "work"]
+    ];
+    const naklady = polozky.reduce((s, p) => s + p[1], 0);
+    const sMarzi = naklady * (1 + num("marze") / 100);
+    const cena = Math.ceil(sMarzi - 1e-9);
+    polozky.push(["Marže a zaokrouhlení", cena - naklady, "mar"]);
+
+    $("total").textContent = cena.toLocaleString("cs-CZ") + " Kč";
+    $("per").textContent = ks > 1 ? kc(cena / ks) + " za kus" : "";
+    $("exact").textContent = "Před zaokrouhlením " + kc(sMarzi);
+    $("bar").innerHTML = polozky.map(p => `<span style="width:${cena ? p[1] / cena * 100 : 0}%;background:var(--${p[2]})"></span>`).join("");
+    $("rozpis").innerHTML = polozky.map(p => `<tr><td><i style="background:var(--${p[2]})"></i>${p[0]}</td><td>${kc(p[1])}</td></tr>`).join("");
+
+    nabidka = `${$("nazev").value || "3D tisk"}\nMateriál: ${$("material").value}\nPočet kusů: ${ks}\nCena celkem: ${cena} Kč`;
+}
+
+$("material").addEventListener("change", () => { $("cena").value = ceny[$("material").value]; });
+document.addEventListener("input", e => {
+    if (e.target.id === "cena" && $("cena").value !== "") ceny[$("material").value] = num("cena");
+    const data = {ceny};
+    nastaveni.forEach(id => data[id] = $(id).value);
+    try { localStorage.setItem("kalk3d", JSON.stringify(data)); } catch (e) {}
+    spocitej();
+});
+$("material").addEventListener("change", spocitej);
+$("kopie").addEventListener("click", async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(nabidka); ok = true; } catch (e) {}
+    const t = $("text");
+    t.value = nabidka;
+    t.hidden = ok;
+    if (!ok) { t.select(); try { ok = document.execCommand("copy"); } catch (e) {} }
+    $("kopie").textContent = ok ? "Zkopírováno" : "Text označen, zkopírujte ho ručně";
+    setTimeout(() => $("kopie").textContent = "Zkopírovat cenu", 3000);
+});
+spocitej();
+
+// počítadlo: kalkulace se započte 3 s po poslední úpravě
+let pocet = 0, casovac, posledni = "";
+try { pocet = parseInt(localStorage.getItem("kalk3d_pocet")) || 0; } catch (e) {}
+$("pocet").textContent = pocet;
+document.addEventListener("input", () => {
+    clearTimeout(casovac);
+    casovac = setTimeout(() => {
+        const otisk = ["material","cena","gramy","kusy","hod","min","model"].map(id => $(id).value).join("|");
+        if (otisk === posledni) return;
+        posledni = otisk;
+        $("pocet").textContent = ++pocet;
+        try { localStorage.setItem("kalk3d_pocet", pocet); } catch (e) {}
+    }, 3000);
+});
+</script>
+</body>
+</html>
